@@ -1,34 +1,42 @@
 # Best-Attempt-Lap-Logging-System
 
-Сервер на Node.js 24+ и SQLite. Отдельные личные рекорды хранятся для каждой связки ID установки плагина, RSF-машины и RSF-трассы. Имя для рейтинга берётся из профиля RBR. Класс определяется по каталогу RallySimFans. Улучшение атомарно заменяет время и файлы этого рекорда. Равное время сохраняет предыдущий реплей.
+[Русская версия](README.ru.md)
 
-## Запуск
+A Node.js 24+ and SQLite backend with a Telegram leaderboard for RallySimFans RBR. The server stores one personal best per plugin installation ID, RSF car, and RSF stage. The displayed name comes from the RBR profile, and the car class comes from the RallySimFans catalog. A faster attempt replaces the time and replay files in one transaction. A tied time keeps the existing replay.
 
-1. Создай бота через BotFather.
-2. Скопируй `.env.example` в `.env` и задай `TELEGRAM_BOT_TOKEN`. Для модерации рейтинга задай `TELEGRAM_ADMIN_IDS` со списком Telegram ID админов через запятую.
-3. Запусти `node --env-file-if-exists=.env src/main.js` из этой папки. Установка npm-пакетов не требуется.
-4. Участники ставят DLL и указывают полный URL этого сервера в поле `Endpoint` файла `Plugins/Fastest-Attempt-Plugin.ini`. Для просмотра рейтинга участник открывает бота и вводит `/rank`.
+## Getting started
 
-По умолчанию API слушает только локальный интерфейс на порту 3000. Бот получает обновления Telegram через long polling. Для общего рейтинга между ПК можно поставить HTTPS-прокси перед API и указать его URL, например `https://rally.example.com/api/hotlap`, в конфиге плагина на каждом ПК.
+1. Create a Telegram bot with BotFather.
+2. Copy `.env.example` to `.env` and set `TELEGRAM_BOT_TOKEN`. To enable moderation, set `TELEGRAM_ADMIN_IDS` to a comma-separated list of administrator Telegram IDs.
+3. Run `node --env-file-if-exists=.env src/main.js` from this directory. The server uses built-in Node.js modules.
+4. Players install [Fastest Attempt Plugin](https://github.com/artyom0241/Fastest-Attempt-Plugin) and set `Endpoint` in `Plugins/Fastest-Attempt-Plugin.ini` to the full upload URL. They use `/rank` in Telegram to open the leaderboard.
 
-При старте сервер импортирует снимок каталога RallySimFans из папки [catalog](catalog) этого репозитория. В ней уже лежат `cars.json`, `cargroups.json` и `stages_data.json`, поэтому для отдельного сервера достаточно самого репозитория.
+The API listens on `127.0.0.1:3000` and the bot receives Telegram updates through long polling. For a leaderboard shared across PCs, run an HTTPS reverse proxy in front of the API and use its public upload URL, such as `https://rally.example.com/api/hotlap`, in each plugin configuration.
 
-На ПК с RBR переменная `RSF_DIR` позволяет использовать каталог из `rsfdata/cache` выбранной установки. На отдельном сервере оставь `RSF_DIR` пустой или убери эту переменную из старого `.env`. Для обновления встроенного снимка замени все три файла в `catalog` и перезапусти сервер.
+### RallySimFans catalog
 
-База по умолчанию находится в `data/hotlaps.sqlite`. Она содержит и результаты, и сами реплеи.
+At startup, the server imports the bundled [catalog](catalog) snapshot. It includes `cars.json`, `cargroups.json`, and `stages_data.json`, so the repository contains everything required to load the catalog on a standalone server.
+
+To use the catalog from an RBR installation instead, set `RSF_DIR` to the game directory. The server reads `rsfdata/cache` inside that directory. To restore the bundled catalog, clear or remove `RSF_DIR`. To update the bundled snapshot, replace all three files in `catalog` and restart the server.
+
+SQLite stores times and replay files in `data/hotlaps.sqlite` by default. Use `HOTLAP_DB` to choose a different database path.
 
 ## Telegram
 
-- `/rank` открывает рейтинг по трассе. Кнопки фильтруют его по классу и машине. В окне фильтра можно прислать часть названия для поиска.
-- Админы могут удалить один результат из рейтинга или очистить все результаты участника через пункт управления у строки. Бот запрашивает подтверждение. Удаление освобождает место для нового рекорда участника.
+- `/rank` opens the leaderboard. Choose a stage, then optionally filter by car class or model. While selecting a filter, send part of a name to search.
+- Administrators can delete a single result or clear all results for a driver from the controls next to a leaderboard entry. The bot asks for confirmation. A deleted result stops counting as the driver's personal best.
 
-## API плагина
+## Plugin API
 
-Оба запроса используют заголовки `X-RBR-Driver-ID`, `X-RSF-Car-ID` и `X-RSF-Track-ID`. ID установки состоит из 32 шестнадцатеричных символов в нижнем регистре и служит для группировки записей.
+Both requests use the `X-RBR-Driver-ID`, `X-RSF-Car-ID`, and `X-RSF-Track-ID` headers. The installation ID is a 32-character lowercase hexadecimal value that groups records from the same installation.
 
-- `POST /api/hotlap/check` получает `X-RSF-Time-Ms`. Статус `200` означает, что можно отправить запись. `409` означает, что сохранённое время быстрее или равно присланному.
-- `POST /api/hotlap` принимает поля `multipart/form-data` `driver_name`, `time_ms`, `replay` и необязательное `replay_ini`. `201` подтверждает запись, `409` означает, что другой рекорд уже оказался быстрее или равен. Максимум для `.rpl` — 20 МиБ.
+| Request | Input | Response |
+| --- | --- | --- |
+| `POST /api/hotlap/check` | `X-RSF-Time-Ms` header | `200` allows the upload. `409` means the saved time is faster or equal. |
+| `POST /api/hotlap` | Multipart fields `driver_name`, `time_ms`, `replay`, and optional `replay_ini` | `201` confirms the save. `409` means the saved time is faster or equal. The maximum `.rpl` size is 20 MiB. |
 
-Проверка режима выполняется в DLL. API открыт для отправки, а сервер группирует записи по переданному ID и проверяет машину и трассу по каталогу. Рекорды от предыдущей версии остаются в SQLite под прежними именами. Новые результаты используют ID установки и не объединяются с записями Telegram-аккаунтов автоматически. DLL и бэкенд нужно обновить вместе.
+The DLL checks the game mode. The upload API accepts attempts without sign-in, groups results by installation ID, and validates the car and stage against the catalog. Records from the earlier Telegram-linked version remain in SQLite under their original names. New records use the installation ID and are stored separately from those legacy records. Upgrade the plugin and backend together when moving from the older Telegram-linked version.
 
-Тесты запускаются командой `node --test`. Они покрывают HTTP API и логику Telegram без обращения к живому боту.
+## Tests
+
+Run `node --test` to check the bundled catalog, personal-best uploads, and Telegram leaderboard filters and moderation. The Telegram tests use simulated updates.
