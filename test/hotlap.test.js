@@ -93,6 +93,7 @@ test('Telegram search, filters, replay delivery and admin confirmation', async (
   await message(101, '/link');
   const link = calls.at(-1);
   assert.equal(link.method, 'sendDocument');
+  assert.equal(link.payload.get('document').name, 'Fastest-Attempt-Plugin.token');
   assert.equal(store.authenticate((await link.payload.get('document').text()).trim()), '101');
   await message(101, '/rank');
   assert.match(calls.at(-1).payload.text, /выбери трассу/);

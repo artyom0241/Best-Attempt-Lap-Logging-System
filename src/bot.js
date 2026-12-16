@@ -180,8 +180,8 @@ export function createHandler(call, store, admins) {
     if (name === '/rank') return board(chat.id, undefined, { ...initial }, isAdmin);
     if (name === '/link') {
       const token = store.link(id);
-      return file(chat.id, Buffer.from(`${token}\n`), 'HotlapUploader.token',
-        'Сохрани файл в папку Plugins игры и включи загрузку в меню Hotlap Uploader. Команда /link заменяет предыдущий ключ.');
+      return file(chat.id, Buffer.from(`${token}\n`), 'Fastest-Attempt-Plugin.token',
+        'Сохрани файл в папку Plugins игры и включи загрузку в меню Fastest-Attempt-Plugin. Команда /link заменяет предыдущий ключ.');
     }
     if (name === '/unlink') {
       store.unlink(id);

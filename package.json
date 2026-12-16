@@ -1,5 +1,5 @@
 {
-  "name": "rbr-hotlap-backend",
+  "name": "best-attempt-lap-logging-system",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
