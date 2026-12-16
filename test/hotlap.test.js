@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { openStore } from '../src/store.js';
+import { openStore, readRsfCatalog } from '../src/store.js';
 import { createHandler } from '../src/bot.js';
 import { createApi } from '../src/http.js';
 
@@ -13,6 +13,22 @@ const driver = 'a'.repeat(32);
 const otherDriver = 'b'.repeat(32);
 const player = `rbr:${driver}`;
 const otherPlayer = `rbr:${otherDriver}`;
+
+test('bundled RSF catalog resolves a model, its class, and a track without a game directory', (t) => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const catalog = readRsfCatalog();
+  store.importCatalog(catalog);
+
+  const car = catalog.cars.find(({ id }) => id === 86);
+  const group = catalog.classes.find(({ id }) => id === car.class_id);
+  assert.equal(store.routeExists(car.id, 517), true);
+  const { id } = store.save(player, 'RBR driver', car.id, 517, 9000, Buffer.alloc(50), null);
+  const result = store.replay(id);
+  assert.equal(result.car, 'Peugeot 106 Rallye S20 GrpA');
+  assert.equal(result.class, group.name);
+  assert.equal(result.track, 'Bayanbulak-Pegasus 2');
+});
 
 function fixture(t, path = ':memory:') {
   const store = openStore(path);

@@ -5,10 +5,9 @@ import { createApi } from './http.js';
 import { pollTelegram } from './bot.js';
 
 const file = resolve(process.env.HOTLAP_DB || 'data/hotlaps.sqlite');
-const root = resolve(process.env.RSF_DIR || '..');
 mkdirSync(dirname(file), { recursive: true });
 const store = openStore(file);
-store.importCatalog(readRsfCatalog(root));
+store.importCatalog(readRsfCatalog(process.env.RSF_DIR));
 
 const server = createApi(store);
 const stop = new AbortController();

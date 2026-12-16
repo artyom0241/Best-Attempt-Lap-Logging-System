@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 
 export const pageSize = 5;
 
@@ -128,8 +129,11 @@ export function openStore(path) {
   };
 }
 
-export function readRsfCatalog(root) {
-  const read = (name) => JSON.parse(readFileSync(join(root, 'rsfdata', 'cache', name), 'utf8'));
+export function readRsfCatalog(rsfRoot) {
+  const directory = rsfRoot
+    ? join(rsfRoot, 'rsfdata', 'cache')
+    : fileURLToPath(new URL('../catalog/', import.meta.url));
+  const read = (name) => JSON.parse(readFileSync(join(directory, name), 'utf8'));
   const classes = read('cargroups.json').map(({ id, name }) => ({ id: Number(id), name }));
   const groupIds = new Set(classes.map(({ id }) => id));
   const cars = read('cars.json').map(({ id, base_group_id, name }) => ({
