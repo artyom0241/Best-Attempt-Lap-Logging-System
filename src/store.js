@@ -1,9 +1,7 @@
-import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const hash = (token) => createHash('sha256').update(token).digest('hex');
 export const pageSize = 5;
 
 export function openStore(path) {
@@ -12,7 +10,7 @@ export function openStore(path) {
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT UNIQUE
+      id TEXT PRIMARY KEY, name TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS classes (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS cars (
@@ -55,6 +53,17 @@ export function openStore(path) {
     class: db.prepare(`SELECT id, name FROM classes
       WHERE EXISTS(SELECT 1 FROM cars WHERE cars.class_id=classes.id) ORDER BY name, id`),
   };
+  const addDriver = db.prepare('INSERT INTO users(id,name) VALUES(?,?) ON CONFLICT(id) DO NOTHING');
+  const updateDriver = db.prepare('UPDATE users SET name=? WHERE id=?');
+  const saveRun = db.prepare(`
+    INSERT INTO runs(user_id,car_id,track_id,time_ms,replay,replay_ini,updated)
+    VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(user_id,car_id,track_id) DO UPDATE SET
+      time_ms=excluded.time_ms, replay=excluded.replay, replay_ini=excluded.replay_ini,
+      updated=excluded.updated
+    WHERE excluded.time_ms < runs.time_ms
+    RETURNING id, time_ms
+  `);
   return {
     close: () => db.close(),
     importCatalog({ tracks, cars, classes }) {
@@ -79,21 +88,6 @@ export function openStore(path) {
         throw error;
       }
     },
-    seeUser(id, name) {
-      db.prepare(`INSERT INTO users(id,name) VALUES(?,?)
-        ON CONFLICT(id) DO UPDATE SET name=excluded.name`).run(id, name);
-    },
-    link(id) {
-      const token = randomBytes(32).toString('hex');
-      db.prepare('UPDATE users SET token_hash=? WHERE id=?').run(hash(token), id);
-      return token;
-    },
-    unlink(id) {
-      db.prepare('UPDATE users SET token_hash=NULL WHERE id=?').run(id);
-    },
-    authenticate(token) {
-      return db.prepare('SELECT id FROM users WHERE token_hash=?').get(hash(token))?.id;
-    },
     routeExists(car, track) {
       return Boolean(db.prepare(`SELECT 1 FROM cars, tracks
         WHERE cars.id=? AND tracks.id=?`).get(car, track));
@@ -102,16 +96,18 @@ export function openStore(path) {
       return db.prepare(`SELECT time_ms FROM runs WHERE user_id=? AND car_id=? AND track_id=?`)
         .get(user, car, track)?.time_ms;
     },
-    save(user, car, track, time, replay, ini) {
-      return db.prepare(`
-        INSERT INTO runs(user_id,car_id,track_id,time_ms,replay,replay_ini,updated)
-        VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(user_id,car_id,track_id) DO UPDATE SET
-          time_ms=excluded.time_ms, replay=excluded.replay, replay_ini=excluded.replay_ini,
-          updated=excluded.updated
-        WHERE excluded.time_ms < runs.time_ms
-        RETURNING id, time_ms
-      `).get(user, car, track, time, replay, ini, Date.now());
+    save(user, name, car, track, time, replay, ini) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        addDriver.run(user, name);
+        const saved = saveRun.get(user, car, track, time, replay, ini, Date.now());
+        if (saved) updateDriver.run(name, user);
+        db.exec('COMMIT');
+        return saved;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
     choices(kind, group) {
       return kind === 'car' ? choices.car.all(group, group) : choices[kind].all();

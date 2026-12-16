@@ -22,6 +22,12 @@ function integer(value, max) {
   return number > 0 && number <= max ? number : null;
 }
 
+function driverName(value) {
+  if (typeof value !== 'string' || value.length > 256) return null;
+  const normalized = value.normalize('NFC').replace(/\p{C}/gu, '').trim();
+  return Array.from(normalized).slice(0, 64).join('') || 'RBR Driver';
+}
+
 async function body(req, max) {
   if (Number(req.headers['content-length']) > max) throw new RequestError(413, 'too_large');
   return new Promise((resolve, reject) => {
@@ -49,9 +55,11 @@ export function createApi(store) {
       if (req.method !== 'POST' || (!preflight && req.url !== '/api/hotlap')) {
         return reply(res, 404, { error: 'not_found' });
       }
-      const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '')?.[1];
-      const user = token && store.authenticate(token);
-      if (!user) return reply(res, 401, { error: 'invalid_device_token' });
+      const driver = req.headers['x-rbr-driver-id'];
+      if (typeof driver !== 'string' || !/^[a-f0-9]{32}$/.test(driver)) {
+        return reply(res, 400, { error: 'invalid_driver_id' });
+      }
+      const user = `rbr:${driver}`;
       const car = integer(req.headers['x-rsf-car-id'], 2147483647);
       const track = integer(req.headers['x-rsf-track-id'], 2147483647);
       if (!car || !track || !store.routeExists(car, track)) {
@@ -75,9 +83,11 @@ export function createApi(store) {
       const form = await new Response(bytes, { headers: { 'content-type': contentType } })
         .formData().catch(() => { throw new RequestError(400, 'invalid_multipart'); });
       const time = integer(form.get('time_ms'), 86400000);
+      const name = driverName(form.get('driver_name'));
       const replay = form.get('replay');
       const ini = form.get('replay_ini');
-      if (!time || form.getAll('time_ms').length !== 1 || form.getAll('replay').length !== 1
+      if (!time || !name || form.getAll('driver_name').length !== 1
+        || form.getAll('time_ms').length !== 1 || form.getAll('replay').length !== 1
         || !(replay instanceof File) || !/\.rpl$/i.test(replay.name)
         || replay.size < 36 || replay.size > maxReplayBytes
         || form.getAll('replay_ini').length > 1
@@ -87,10 +97,7 @@ export function createApi(store) {
       }
       const data = new Uint8Array(await replay.arrayBuffer());
       const metadata = ini ? new Uint8Array(await ini.arrayBuffer()) : null;
-      if (store.authenticate(token) !== user) {
-        return reply(res, 401, { error: 'invalid_device_token' });
-      }
-      const saved = store.save(user, car, track, time, data, metadata);
+      const saved = store.save(user, name, car, track, time, data, metadata);
       if (!saved) {
         return reply(res, 409, { upload: false, time_ms: store.best(user, car, track) });
       }

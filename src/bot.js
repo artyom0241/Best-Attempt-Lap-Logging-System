@@ -6,6 +6,7 @@ const keyboard = (...rows) => ({ inline_keyboard: rows });
 const label = (text, limit = 52) => Array.from(text).slice(0, limit).join('');
 const fold = (text) => text.normalize('NFKD').toLowerCase();
 const fields = ['track', 'class', 'car'];
+const driverIdPattern = /^(?:rbr:[a-f0-9]{32}|\d{1,20})$/;
 
 function formatTime(ms) {
   const seconds = String(Math.floor(ms / 1000) % 60).padStart(2, '0');
@@ -15,13 +16,6 @@ function formatTime(ms) {
 export function createHandler(call, store, admins) {
   const search = new Map();
   const send = (chat_id, text, reply_markup) => call('sendMessage', { chat_id, text, reply_markup });
-  const file = (chat, bytes, name, caption) => {
-    const form = new FormData();
-    form.set('chat_id', String(chat));
-    form.set('document', new Blob([bytes]), name);
-    if (caption) form.set('caption', caption);
-    return call('sendDocument', form);
-  };
   const present = async (chat, message, text, markup) => {
     if (!message) return send(chat, text, markup);
     try {
@@ -55,9 +49,7 @@ export function createHandler(call, store, admins) {
       for (const [i, run] of rows.slice(0, pageSize).entries()) {
         const rank = page * pageSize + i + 1;
         lines.push(`${rank}. ${formatTime(run.time_ms)} · ${label(run.player)} · ${label(run.car)} (${label(run.class)})`);
-        const row = [button(`Реплей #${rank}`, `r:${run.id}`)];
-        if (admin) row.push(button(`Удалить #${rank}`, `del:${run.id}`));
-        keys.push(row);
+        if (admin) keys.push([button(`Управление #${rank}`, `del:${run.id}`)]);
       }
       const pages = [];
       if (page) pages.push(boardButton('←', { ...filter, page: page - 1 }));
@@ -98,9 +90,6 @@ export function createHandler(call, store, admins) {
     if (chat?.type !== 'private' || !from) return;
     const id = String(from.id);
     const isAdmin = admins.has(id);
-    const player = label(from.username ? `@${from.username}`
-      : [from.first_name, from.last_name].filter(Boolean).join(' '), 80);
-    store.seeUser(id, player);
 
     if (callback) {
       await call('answerCallbackQuery', { callback_query_id: callback.id });
@@ -134,15 +123,6 @@ export function createHandler(call, store, admins) {
         if (field === 'class') filter.car = 0;
         return board(chat.id, messageId, filter, isAdmin);
       }
-      if (action === 'r') {
-        const run = store.replay(Number(args[0]));
-        if (!run) return send(chat.id, 'Этот результат удалён.');
-        const name = `hotlap-${run.id}`;
-        await file(chat.id, run.replay, `${name}.rpl`,
-          `${run.player} · ${run.track} · ${run.car} · ${formatTime(run.time_ms)}`);
-        if (run.replay_ini) await file(chat.id, run.replay_ini, `${name}.ini`);
-        return;
-      }
       if (!isAdmin) return;
       if (action === 'del') {
         const run = store.replay(Number(args[0]));
@@ -162,12 +142,13 @@ export function createHandler(call, store, admins) {
         store.delete(run.id);
         return present(chat.id, messageId, 'Результат и реплей удалены.', keyboard());
       }
-      if (action === 'clear' && /^\d{1,20}$/.test(args[0] ?? '')) {
-        const count = store.clearUser(args[0]);
+      const driver = args.join(':');
+      if (action === 'clear' && driverIdPattern.test(driver)) {
+        const count = store.clearUser(driver);
         return present(chat.id, messageId, `Удалено результатов и реплеев: ${count}.`, keyboard());
       }
-      if (action === 'askclear' && /^\d{1,20}$/.test(args[0] ?? '')) {
-        return askClear(chat.id, args[0]);
+      if (action === 'askclear' && driverIdPattern.test(driver)) {
+        return askClear(chat.id, driver);
       }
       if (action === 'cancel') return present(chat.id, messageId, 'Отменено.', keyboard());
       return;
@@ -177,19 +158,9 @@ export function createHandler(call, store, admins) {
     const [command, argument] = message.text.trim().split(/\s+/, 2);
     const name = command.split('@')[0];
     if (name.startsWith('/')) search.delete(id);
-    if (name === '/rank') return board(chat.id, undefined, { ...initial }, isAdmin);
-    if (name === '/link') {
-      const token = store.link(id);
-      return file(chat.id, Buffer.from(`${token}\n`), 'Fastest-Attempt-Plugin.token',
-        'Сохрани файл в папку Plugins игры и включи загрузку в меню Fastest-Attempt-Plugin. Команда /link заменяет предыдущий ключ.');
-    }
-    if (name === '/unlink') {
-      store.unlink(id);
-      return send(chat.id, 'Ключ плагина отозван.');
-    }
-    if (name === '/id') return send(chat.id, `Твой Telegram ID: ${id}`);
+    if (name === '/rank' || name === '/start') return board(chat.id, undefined, { ...initial }, isAdmin);
     if (name === '/clear' && isAdmin) {
-      if (!/^\d{1,20}$/.test(argument ?? '')) return send(chat.id, 'Формат команды: /clear TELEGRAM_ID');
+      if (!driverIdPattern.test(argument ?? '')) return send(chat.id, 'Формат команды: /clear ID_УЧАСТНИКА');
       return askClear(chat.id, argument);
     }
     const state = search.get(id);
@@ -197,7 +168,7 @@ export function createHandler(call, store, admins) {
       state.term = label(message.text.trim(), 100);
       return pick(chat.id, state.messageId, state.field, state.filter, state.term);
     }
-    return send(chat.id, '/rank — рейтинг и реплеи\n/link — ключ плагина\n/unlink — отозвать ключ\n/id — твой Telegram ID');
+    return send(chat.id, '/rank — рейтинг с фильтрами по трассе, классу и машине');
   };
 
   function askClear(chatId, userId) {
@@ -210,11 +181,10 @@ export function createHandler(call, store, admins) {
 
 export async function pollTelegram(token, store, admins, signal) {
   async function call(method, data) {
-    const multipart = data instanceof FormData;
     const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST',
-      headers: multipart ? undefined : { 'content-type': 'application/json' },
-      body: multipart ? data : JSON.stringify(data),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(data),
       signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
     });
     const payload = await response.json();
@@ -223,10 +193,7 @@ export async function pollTelegram(token, store, admins, signal) {
   }
   const handler = createHandler(call, store, admins);
   await call('setMyCommands', { commands: [
-    { command: 'rank', description: 'Рейтинг и реплеи' },
-    { command: 'link', description: 'Ключ для плагина RBR' },
-    { command: 'unlink', description: 'Отозвать ключ' },
-    { command: 'id', description: 'Мой Telegram ID' },
+    { command: 'rank', description: 'Рейтинг с фильтрами' },
   ] });
   let offset = 0;
   while (!signal.aborted) {
